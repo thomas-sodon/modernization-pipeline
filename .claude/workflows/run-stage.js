@@ -35,6 +35,9 @@
 //                   What changed" text goes only to rerun tasks and to tasks whose prior result was not done)
 //     gates:        <parsed gates.json>    client engagements: approved earlier gates and the S1 deposit
 //     host_attested: true     client engagements: the host has $HOME/.config/modernization/client-host
+//     demo_gate:    { release, demo, approved }   client engagements: embedded by make-launcher.py from the
+//                   toolkit release pinned on this host; demo must be pipeline.json kind_demos[source.kind] and
+//                   approved that demo's S6 approval date in the release (docs/runbook.md 1.12)
 //     change_order: "CO-001"  S1 only: run S1.change_order (and the review) instead of the assessment tasks
 //     commit_trailer: "<lines>"   appended to every commit message
 //     max_agents:   20        cap on spawned agents; reaching it blocks the task (the checkpoint agent is exempt)
@@ -263,6 +266,15 @@ let ALLOWED = null
 if (!BOOT) {
   const dp = E.data_policy || {}
   if (A.host_attested !== true) problems.push('client engagement: args.host_attested must be true (run only on a host with $HOME/.config/modernization/client-host, in a session started with the client-session settings)')
+  // The demo for this source kind must have passed S6 in the toolkit release mp-data runs (the pin), as the
+  // demo_gate environment item checks; make-launcher.py reads the pin, the release's kind_demos and its gates.json.
+  // An unknown source kind is already a problem above.
+  const DG = A.demo_gate
+  const WANT_DEMO = KIND_OK ? (P.kind_demos || {})[KIND] : undefined
+  if (KIND_OK && typeof WANT_DEMO !== 'string') problems.push(`client engagement: pipeline.json kind_demos names no demo for source kind ${KIND}`)
+  else if (KIND_OK && (!DG || typeof DG !== 'object' || DG.demo !== WANT_DEMO || !isDate(DG.approved))) {
+    problems.push(`client engagement: args.demo_gate must show that the pinned toolkit release holds the S6 approval date of ${WANT_DEMO} (docs/runbook.md 1.12; make-launcher.py embeds it); got ${JSON.stringify(DG === undefined ? null : DG)}`)
+  }
   if (dp.execution !== 'local') problems.push(`client engagement: data_policy.execution must be "local"; got ${JSON.stringify(dp.execution)}`)
   if (dp.redact !== 'always') problems.push(`client engagement: data_policy.redact must be "always"; got ${JSON.stringify(dp.redact)}`)
   if (!isDate(dp.client_consent && dp.client_consent.signed_on)) problems.push('client engagement: data_policy.client_consent.signed_on must be a date (YYYY-MM-DD)')
