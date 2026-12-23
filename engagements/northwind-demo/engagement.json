@@ -27,7 +27,7 @@
   "target": {
     "repo": "thomas-sodon/access-excel-to-django",
     "root": "northwind",
-    "visibility": "private until the S6 gate, then public",
+    "visibility": "private through the S6 gate (2026-10-17), public by 2026-12-16",
     "_visibility": "Integrate and checkpoint run mp-data guard with --history in every demo stage, before they push, so a leak anywhere in the history is caught before the flip. Once the repo is public, you run it before every push of your own too.",
     "mode": "github",
     "local_path": null

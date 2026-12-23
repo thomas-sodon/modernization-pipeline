@@ -38,7 +38,7 @@
   "target": {
     "repo": "thomas-sodon/access-excel-to-django",
     "root": "invoice-generator",
-    "visibility": "public by the time this demo starts (made public at the northwind-demo S6 gate)",
+    "visibility": "public (made public after the northwind-demo S6 gate, by 2026-12-16)",
     "_visibility": "This demo's work happens in public. Integrate and checkpoint run mp-data guard with --history in every demo stage, before they push, and you run it before every push of your own.",
     "mode": "github",
     "local_path": null
