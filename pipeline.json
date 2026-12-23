@@ -2,18 +2,18 @@
   "version": 2,
   "name": "modernization-pipeline",
   "description": "Repeatable delivery pipeline: an MS Access or Excel VBA app becomes a Django app that is proven to behave the same. Each stage is one run of .claude/workflows/run-stage.js for one engagement, started by the orchestrating session after the environment preflight and the stage's prepare list, through a per-stage launcher that .claude/workflows/make-launcher.py writes with pipeline.json (sliced), engagement.json and gates.json embedded (docs/runbook.md 2(f)). The first engagements (the public demos) run in bootstrap mode and build the tools; later engagements reuse them.",
-  "_status": "Proposal v2, reviewed 2026-10-16. Nothing here has been run. Read docs/proposal.md, docs/contracts.md and docs/runbook.md first.",
+  "_status": "Proposal v2, reviewed 2026-10-16. The Northwind Access demo (northwind-demo) has run S0 to S6 in bootstrap mode, every gate approved by 2026-10-17; the Excel VBA demo (invoicegen-demo) and the client path (delivery mode) have not run yet. Read docs/proposal.md, docs/contracts.md and docs/runbook.md first.",
   "contracts": "docs/contracts.md",
   "repos": {
     "pipeline": {
       "owner": "thomas-sodon",
       "name": "modernization-pipeline",
-      "visibility": "private"
+      "visibility": "public"
     },
     "demo": {
       "owner": "thomas-sodon",
       "name": "access-excel-to-django",
-      "visibility": "private until the northwind-demo S6 gate, then public"
+      "visibility": "public"
     },
     "client": {
       "owner": "<client GitHub org>",
@@ -264,7 +264,7 @@
     "rate_usd_per_hour": 130,
     "round_to_usd": 100,
     "rule": "price_usd = ceil(hours x rate / round_to_usd) x round_to_usd for each of low, point and high, where rate is engagement commercial.rate_usd_per_hour when set, else rate_usd_per_hour; the quoted point is clamped to the tier row's price_usd range and the quote states any clamp",
-    "_source": "business plan §7: at least 130 USD/h by project 5; first projects may set commercial.rate_usd_per_hour to 60-90"
+    "_source": "example default, set by the operator; set the real rate per engagement in commercial.rate_usd_per_hour"
   },
   "_environment": "The orchestrator runs this list before every stage, in this order. An item applies to a stage when its stages include the stage, its kinds (if any) include the engagement's source kind, and its when (if any) exits 0. For each item it runs check; if check fails, fix and check again; it stops on failure unless the item is optional. This list is the only source: stages have no preflight lists. Its commands are exempt from the one-line rule for agent commands. The dry run returns the applying items in this order, filled with the engagement's paths but never wrapped: these commands need Docker and data.env, so the orchestrator runs them directly in demo sessions and in a plain terminal outside Claude for client engagements, never through mp-run or an agent.",
   "environment": [

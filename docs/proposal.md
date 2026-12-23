@@ -1,7 +1,7 @@
 # Modernization pipeline: build plan (demo first, then clients)
 
-**Status:** v2, reviewed 2026-10-16. Nothing has been built or run yet.
-**Source:** [`business-plan.md`](business-plan.md), mainly §3 (target stack), §4 (delivery pipeline), §6 (trust), §11 (public demo) and "Next steps".
+**Status:** v2, reviewed 2026-10-16. The Northwind Access demo (`northwind-demo`) has run S0 to S6 in bootstrap (demo) mode, every gate approved by 2026-10-17; the Excel VBA demo (`invoicegen-demo`) and the client path (delivery mode) have not run yet.
+**Source:** [`business-plan.md`](business-plan.md), mainly §3 (target stack), §4 (delivery pipeline), §6 (trust), §11 (public demo) and the plan's original build steps ("Next steps", not published).
 
 | File in this folder | In the pipeline repo | What it is |
 |---|---|---|
@@ -9,11 +9,11 @@
 | [`pipeline.json`](../pipeline.json) | `pipeline.json` | Stages, tasks, environment list, agent rules and the pinned stack. The machine-readable truth; the workflow consumes it |
 | [`contracts.md`](contracts.md) | `docs/contracts.md` | Every file format, CLI contract, placeholder, path, command form and database rule that tasks must agree on |
 | [`runbook.md`](runbook.md) | `docs/runbook.md` | The orchestrator's procedure: setup, per engagement, per stage, logging, gates, change orders, publishing, purge, troubleshooting |
-| [`run-stage.workflow.js`](../.claude/workflows/run-stage.js) | `.claude/workflows/run-stage.js` | Generic Workflow-tool driver that runs one stage for one engagement. Tested with mocked agents; only a dry run has gone through the real Workflow tool |
+| [`run-stage.workflow.js`](../.claude/workflows/run-stage.js) | `.claude/workflows/run-stage.js` | Generic Workflow-tool driver that runs one stage for one engagement. Tested with mocked agents, and run through the real Workflow tool for every stage of the Northwind demo (`engagements/northwind-demo/log.md`) |
 | `make-launcher.py` | `.claude/workflows/make-launcher.py` | Standard-library Python that writes the per-stage launcher `$HOME/engagements/<id>/launch-<S>.workflow.js`. The launcher embeds `pipeline.json` (sliced), `engagement.json`, `gates.json` and, with `--prior`, the prior results, and calls the driver (§10.2). Checked here: for both demos and all seven stages the sliced dry run equals the full-manifest dry run, and the real Workflow tool ran a northwind-demo S2 dry-run launcher |
 | [`tests/run-stage.test.mjs`](../tests/driver/run-stage.test.mjs) | `tests/driver/run-stage.test.mjs` | Node test harness for the driver: dry runs of every stage for both demos and a filled client template, failure scenarios, and the agent-estimate table. `node tests/run-stage.test.mjs` exits 0 |
 | [`engagements/`](../engagements/) | `engagements/` | `northwind-demo`, `invoicegen-demo`, and `_template` for clients. Client records live outside the repo (§1) |
-| the business plan | `docs/business-plan.md` | A copy of the viability plan; never edited |
+| the business plan | `docs/business-plan.md` | The viability plan, trimmed on 2026-12-23 to its thesis and offer for publication |
 
 Where this proposal and `pipeline.json`, `contracts.md` or `runbook.md` disagree, those files win.
 
@@ -33,8 +33,8 @@ Where this proposal and `pipeline.json`, `contracts.md` or `runbook.md` disagree
 ## Summary
 - **What gets built:** the delivery pipeline from §4 of the business plan, as a repeatable workflow. The public demo is the pipeline's first two engagements. They run in *bootstrap mode*, which builds the tools along the way. Every later client runs the same stages in *delivery mode* and reuses those tools.
 - **Repos:**
-  - `modernization-pipeline` (private): tools, templates, the workflow and the demo records.
-  - `access-excel-to-django`: the demo deliverables, made public after a legal check.
+  - `modernization-pipeline` (public by 2026-12-16, MIT licence since 2026-12-23): tools, templates, the workflow and the demo records.
+  - `access-excel-to-django`: the demo deliverables, public by 2026-12-16 (its legal check is `northwind/docs/legal-check.md` in that repo).
   - One repo per client, in the client's own GitHub org, and one local records repo per client.
 - **Seven stages that follow the sale:** health check, assessment, characterization, Stage 1 data move, app foundation, features, then proof and handover. Each ends at a human gate that matches a deliverable or payment milestone. An orchestrating Claude Code session runs each stage as one Workflow run, following `runbook.md`.
 - **Buy before build:** about 30 existing tools cover most of the work, for example UCanAccess and Jackcess to run Access queries on Linux, cookiecutter-django, `inspectdb`, allauth, WeasyPrint, pytest-regressions, datacompy, copydetect and bubblewrap. What is left to build is mostly glue.
@@ -51,8 +51,8 @@ Where this proposal and `pipeline.json`, `contracts.md` or `runbook.md` disagree
 
 | Repo | Name | Owner and visibility | Holds |
 |---|---|---|---|
-| Pipeline (the product) | **`modernization-pipeline`** | `thomas-sodon`, private | toolkit, harness, templates, `scripts/` (mp-data, mp-run), workflow driver, `pipeline.json`, docs, demo engagement records |
-| Demo (the proof) | **`access-excel-to-django`** | `thomas-sodon`, private until the northwind-demo S6 gate, then public | `northwind/` and `invoice-generator/`, each exactly what a client would receive, plus a buyer-facing root README and NOTICE |
+| Pipeline (the product) | **`modernization-pipeline`** | `thomas-sodon`, public (by 2026-12-16; MIT licence since 2026-12-23) | toolkit, harness, templates, `scripts/` (mp-data, mp-run), workflow driver, `pipeline.json`, docs, demo engagement records |
+| Demo (the proof) | **`access-excel-to-django`** | `thomas-sodon`, private during the northwind-demo stages, public by 2026-12-16 | `northwind/` and `invoice-generator/`, each exactly what a client would receive, plus a buyer-facing root README and NOTICE |
 | Client apps | `<client-slug>-<app-slug>`, e.g. `acme-orders-app` | the client's GitHub org, private; the client creates it before the first stage that pushes code | one engagement's deliverable. Health-check and assessment engagements use a local target repo instead (`target.mode` `local`) |
 | Client records | `$HOME/engagements/<id>/record` | a local git repo on your machine; never pushed, never in the pipeline repo, never in a cloud session | engagement.json, quote, estimate, log, gates, answers, change orders, run reports, locks, destruction record |
 
@@ -69,17 +69,16 @@ Where this proposal and `pipeline.json`, `contracts.md` or `runbook.md` disagree
 - `northwind-django`: wrong once phase 2 lands, and it leads with a Microsoft name.
 - `access-to-django`: drops Excel.
 - `legacy-modernization-demo`: buyers don't search for "legacy".
-- A brand name: there is no LLC name yet.
+- A brand name: there is no business name yet.
 
 **Why `modernization-pipeline`:**
 - It is the §4 "delivery pipeline (becomes the product)".
-- It is internal and private, so a plain name beats a clever one.
+- It was internal and private when it was named, so a plain name beat a clever one.
 - Rename it freely once there is a brand.
 
 **Owner:**
-- Use the personal account for now, since that is what Upwork proposals link to.
-- Move both repos to the LLC's GitHub org when it exists. GitHub keeps redirects after a transfer.
-- Neither name exists today in `thomas-sodon` or `Toes-In-The-Sand` (checked).
+- The personal account `thomas-sodon` owns both repos. If they move to an organisation later, GitHub keeps redirects after a transfer.
+- Neither name was taken under `thomas-sodon` when this plan was written (checked).
 
 ## 2. What is being built
 
@@ -97,7 +96,7 @@ Where this proposal and `pipeline.json`, `contracts.md` or `runbook.md` disagree
 | **S5** Features | shared domain functions, one app per feature area, rule tests, browser tests, screenshots | stage2-small, stage2-standard | 9/18 | Runs on test data: 40% |
 | **S6** Handover | equivalence report, results summary, before pictures, runbook, deploy docs, notices, purge tool | stage2-small, stage2-standard | 6/12 | Accepted: final 30%; care plan starts |
 
-**Offers** (`pipeline.json` `offers`, prices from `pricing_tiers`, business plan §7):
+**Offers** (`pipeline.json` `offers`, prices from `pricing_tiers`, business plan §7; the prices are example defaults that the operator sets in `pricing_tiers`):
 - `health-check`: free, under 1 hour. `assessment`: $1,500–3,000, credited toward the migration.
 - `stage1`: $2,000–5,000, Access sources only, and it can be sold alone after S0, priced from the health check's Stage 1 band (`stage1` in the S0 `estimate.json`).
 - `stage2-small`: $8,000–15,000, one app with up to about 20 forms and reports. `stage2-standard`: $18,000–35,000.
@@ -145,10 +144,10 @@ Per demo:
 
 ### 2.3 Changes from the business plan
 1. **Two repos instead of one public repo.**
-   - The toolkit is what the plan expects to license later (§9, "When to productize"), and publishing it now undercuts that.
+   - The toolkit stayed private at first, because the plan expected to license it later (§9, "When to productize", not published). It was made public by 2026-12-16, and it has been under the MIT licence since 2026-12-23.
    - The public demo publishes the outputs plus the equivalence runner, which is enough for anyone to check the claims.
    - Until you productize, the free health check is a service: the prospect sends a design-only file. It is not a downloadable scanner.
-2. **The viability plan is not published** (§11 item 6). Pricing, channels and kill criteria aren't for prospects or competitors. The public README carries a buyer-facing summary instead.
+2. **The viability plan is published only in part** (§11 item 6 planned to publish all of it). Since 2026-12-23 `docs/business-plan.md` keeps the thesis and the offer; pricing targets, channels, the financial model and kill criteria stay in the planning notes (not public), because they aren't for prospects or competitors. The demo repo's root README carries a buyer-facing summary.
 3. **Python 3.13, not 3.12.** The last cookiecutter-django tag on Django 5.2 (2026.03.09) requires Python 3.13. This container ships Python 3.14.4 only, so uv installs 3.13.16 (environment item `python313`).
 4. **Goldens come from running the Access SQL on UCanAccess**, not from translating it into SQLite or Postgres (§11 item 3).
    - Northwind's goldens are committed as keyed digests only (HMAC-SHA256 keyed by the data file), because the outputs are Microsoft's data.
@@ -156,7 +155,7 @@ Per demo:
 5. **`extractor/` becomes `toolkit/`.** It now also records goldens, moves data, generates synthetic data, writes the report and runs the data plane.
 6. **Corrected numbers** (§3 below). The old branch name in "Next steps" (`claude/sweet-pasteur-dw6ykm`) is not reused.
 7. **Two-zone data plane.** The plan's "agents see schema, not data" becomes mechanical. In the private directory the design zone (`out/`, `review/`, `synthetic/`) is what agents may read; the data zone is everything else, and only `mp-data` reads it (§9).
-8. **Outside the pipeline:** the website, the case-study page (the demo root README section serves as the case study), the scanner MVP, the referral program, the month-6 review, and the health-check terms, MSA, SOW, DPA and E&O insurance. The pipeline records only `data_policy.client_consent.document`.
+8. **Outside the pipeline:** the website, the case-study page (the demo root README section serves as the case study), the scanner MVP, and the client paperwork (the health-check terms, MSA, SOW and DPA). The pipeline records only `data_policy.client_consent.document`.
 
 ## 3. What the real Northwind file showed
 I downloaded the template on 2026-10-16 into a scratch folder, listed it and counted it. It was never committed.
@@ -271,9 +270,9 @@ Four research passes (2026-10-16) checked current versions, licences and mainten
 ## 6. Repository layouts
 Owned paths per task are in `pipeline.json` (`owns`, `owns_except`); the prefixes are in contracts §1.
 
-**Pipeline repo (`modernization-pipeline`, private)**
+**Pipeline repo (`modernization-pipeline`, public)**
 ```
-docs/business-plan.md            copy of the viability plan (never edited)
+docs/business-plan.md            the viability plan, trimmed to its thesis and offer
 docs/proposal.md                 this plan
 docs/contracts.md                formats, CLIs, placeholders, command forms, databases
 docs/runbook.md                  the orchestrator's procedure
@@ -475,8 +474,8 @@ host all all ::1/128 scram-sha-256
 | `item_ids`, `slug_reserved` | the pattern and reserved words for fan-out item ids, and reserved app slugs |
 | `offers` | `health-check`, `assessment`, `stage1`, `stage2-small`, `stage2-standard`, `care-plan`: stages, kinds, whether data is needed, target mode, limits |
 | `stage_prerequisites` | the gates each stage needs (S4 needs S2; S3 needs S0) |
-| `pricing_tiers` | business plan §7 prices and hours per tier |
-| `pricing` | the hourly rate (130 USD unless engagement `commercial.rate_usd_per_hour` sets it), rounding to 100 USD and the price rule that `toolkit estimate` applies (point clamped to the tier's range) |
+| `pricing_tiers` | example default prices and hours for each tier of the business plan's §7 offer, which the operator sets |
+| `pricing` | the hourly rate (an example default of 130 USD, which the operator sets here or per engagement in `commercial.rate_usd_per_hour`), rounding to 100 USD and the price rule that `toolkit estimate` applies (point clamped to the tier's range) |
 | `environment`, `_environment` | the 17 preflight items, in run order (§10.3) |
 | `data_plane` | wrapper `mp-data`, runner `mp-run`, the allowed commands and the two zones |
 | `stack` | pins: Python, uv, jq, Django, databases and URLs, Docker images, system packages, app template, app and toolkit packages, app assets, reference engine jars, JDK, e2e, guard parameters |
@@ -602,8 +601,8 @@ The items run in this order: `env_file` (also creates data.env), `uv`, `jq`, `py
 
 | Question | Default |
 |---|---|
-| Owner for both repos: `thomas-sodon` or the `Toes-In-The-Sand` org? | `thomas-sodon`; transfer to the LLC org later |
-| Keep the toolkit private? | Yes; the demo publishes outputs and the equivalence runner |
+| Owner for both repos? | `thomas-sodon` |
+| Keep the toolkit private? | Yes at first; the demo publishes outputs and the equivalence runner. Changed later: the toolkit was made public by 2026-12-16 and has been under the MIT licence since 2026-12-23 |
 | Demo licence MIT? | Yes, MIT for our code only, subject to the S6 legal check; Microsoft and third-party material is credited in NOTICE, never licensed by us |
 | Gate = the minimum pass rate per dataset × database cell? | Yes: at least 0.90 in every cell; the report also shows pooled and coverage-adjusted rates |
 | `USE_TZ` false by default? | Yes: Access datetimes are naive. An engagement can set `app.use_tz` |
@@ -735,7 +734,7 @@ All numbers are estimates. `log.md` records the real ones (agents, tokens, cost 
 ### 13.5 Starting it: sample prompts
 Every prompt that runs a workflow names it explicitly (the run-stage workflow, called through its per-stage launcher, or the probe's one-agent workflow in C2), which is the opt-in the Workflow tool requires. A1 and C1 run no workflow. Each is a block you can paste.
 
-**A1. Setup, in this scratch-pad session** (the session that holds the plan):
+**A1. Setup, in the session that holds the planning notes (not public)**:
 ```
 Set up the modernization pipeline from the plan in docs/modernization-pipeline/ (proposal.md, pipeline.json, contracts.md, runbook.md, run-stage.workflow.js, tests/, engagements/). Follow docs/modernization-pipeline/runbook.md section 0, and ask me before every GitHub action.
 
@@ -758,13 +757,13 @@ Without auto mode on your plan, use `--allowedTools 'Bash(mp-run:*)' 'Bash(mp-da
 ```
 Run stage S0 for engagement northwind-demo with the run-stage workflow (.claude/workflows/run-stage.js, called through the per-stage launcher that .claude/workflows/make-launcher.py writes), following docs/runbook.md section 2. First write and delete <target repo>/.mp-probe with the Write tool, as runbook 0.8 says.
 
-args.paths, absolute (the values in $HOME/engagements/northwind-demo/run.env on this machine):
-- pipeline /home/cloudcli/sourcecode/modernization-pipeline
-- target_repo /home/cloudcli/sourcecode/access-excel-to-django
-- target /home/cloudcli/sourcecode/access-excel-to-django/northwind
-- private /home/cloudcli/engagements/northwind-demo/private
-- records /home/cloudcli/sourcecode/modernization-pipeline/engagements/northwind-demo
-- env_file /home/cloudcli/.config/modernization/env
+args.paths, absolute (the values in $HOME/engagements/northwind-demo/run.env on this machine; type your home directory out in place of <home>):
+- pipeline <home>/sourcecode/modernization-pipeline
+- target_repo <home>/sourcecode/access-excel-to-django
+- target <home>/sourcecode/access-excel-to-django/northwind
+- private <home>/engagements/northwind-demo/private
+- records <home>/sourcecode/modernization-pipeline/engagements/northwind-demo
+- env_file <home>/.config/modernization/env
 
 Steps:
 1. 2(a) branches with S=S0 (the first stage: no previous stage to check), 2(b) load, 2(c) the environment preflight again (setup already ran it once; mp_data and hooks are still skipped in this first S0), 2(d) paths.local.json.
