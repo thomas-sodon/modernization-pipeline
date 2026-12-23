@@ -14,18 +14,27 @@ In the pipeline repo this file is .claude/workflows/make-launcher.py. Run it wit
 
 <args.json> holds the driver args that are not files: paths, dry_run or prepared, attempt, rerun, since,
 items, change_order, host_attested, commit_trailer, max_agents, allow_over_budget, checkpoint. It must not
-contain pipeline, engagement, gates, prior or prior_items; this script adds those from disk.
+contain pipeline, engagement, gates, prior, prior_items or demo_gate; this script adds those from disk.
+For a client engagement (bootstrap not true) it also embeds demo_gate, read from the toolkit release pinned on
+this host (docs/runbook.md 1.12): {"release": <sha in $HOME/.local/share/modernization/toolkit.pin or null>,
+"demo": <that release's pipeline.json kind_demos[source.kind] or null>, "approved": <that release's
+engagements/<demo>/gates.json S6.approved or null>}. It never fails on these: the driver refuses a client run
+whose demo_gate does not name the demo for the source kind with an approval date.
 Then call: Workflow({ scriptPath: "<launcher path>" }). docs/runbook.md 2(f) gives the exact commands.
 Exit codes: 0 written; 2 bad input or a launcher over the size limit.
 """
 import argparse
 import json
+import os
+import re
 import sys
 from pathlib import Path
 
 LIMIT = 500_000  # bytes; the Workflow tool refuses script files over 524288 bytes
 STUB_KEYS = ("id", "slug", "title", "applies_to", "offers", "offer_note", "bootstrap_only")
-FILE_KEYS = ("pipeline", "engagement", "gates", "prior", "prior_items")
+FILE_KEYS = ("pipeline", "engagement", "gates", "prior", "prior_items", "demo_gate")
+SHA = re.compile(r"^[0-9a-f]{40}$")
+DEMO_ID = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")  # an engagement id, as the driver requires
 
 
 def fail(msg):
@@ -40,6 +49,47 @@ def load(path, what):
         fail(f"{what} not found: {path}")
     except json.JSONDecodeError as e:
         fail(f"{what} is not valid JSON ({path}): {e}")
+
+
+def read_json(path):
+    """The parsed file, or None when it is missing or not valid JSON."""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def demo_gate(engagement):
+    """What the pinned toolkit release says about the S6 gate of the demo for this engagement's source kind.
+
+    The same files the demo_gate environment item reads: the pin, the release's pipeline.json kind_demos and the
+    release's engagements/<demo>/gates.json. A missing or unreadable part gives null for it and everything after it.
+    """
+    out = {"release": None, "demo": None, "approved": None}
+    home = os.environ.get("HOME") or ""
+    if not os.path.isabs(home):
+        return out
+    share = Path(home) / ".local" / "share" / "modernization"
+    try:
+        sha = (share / "toolkit.pin").read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return out
+    if not SHA.match(sha):
+        return out
+    out["release"] = sha
+    release = share / f"toolkit@{sha}"
+    pipeline = read_json(release / "pipeline.json")
+    kinds = pipeline.get("kind_demos") if isinstance(pipeline, dict) else None
+    source = engagement.get("source")
+    kind = source.get("kind") if isinstance(source, dict) else None
+    demo = kinds.get(kind) if isinstance(kinds, dict) and isinstance(kind, str) else None
+    if not isinstance(demo, str) or not DEMO_ID.match(demo):
+        return out
+    out["demo"] = demo
+    gates = read_json(release / "engagements" / demo / "gates.json")
+    s6 = gates.get("S6") if isinstance(gates, dict) else None
+    out["approved"] = s6.get("approved") if isinstance(s6, dict) else None
+    return out
 
 
 def main():
@@ -77,6 +127,10 @@ def main():
     args = dict(args, stage_id=o.stage)
 
     files = {"pipeline": sliced, "engagement": load(rec / "engagement.json", "engagement.json")}
+    if not isinstance(files["engagement"], dict):
+        fail(f"engagement.json must hold a JSON object: {rec / 'engagement.json'}")
+    if files["engagement"].get("bootstrap") is not True:
+        files["demo_gate"] = demo_gate(files["engagement"])
     gates = rec / "gates.json"
     if gates.exists():
         files["gates"] = load(gates, "gates.json")

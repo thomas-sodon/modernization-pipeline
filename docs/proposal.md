@@ -511,17 +511,18 @@ host all all ::1/128 scram-sha-256
 - `{{item.id}}`, `{{item.title}}`, `{{item.scope}}` (fan-out only).
 - `$MP_DB_SUFFIX` is not a placeholder: every command form sets it to the agent's slot.
 
-**Driver arguments:** `pipeline`, `engagement`, `stage_id`, `paths` (`pipeline`, `target_repo`, `target`, `private`, `records`, `env_file`), `dry_run`, `prepared`, `items`, `prior`, `prior_items`, `rerun`, `attempt`, `since`, `gates`, `host_attested`, `change_order`, `commit_trailer`, `max_agents`, `allow_over_budget`, `checkpoint`. The launcher (§10.2) adds `pipeline`, `engagement`, `gates`, `prior` and `prior_items` from disk; the orchestrator writes the others to `$HOME/engagements/<id>/args-<S>.json`.
+**Driver arguments:** `pipeline`, `engagement`, `stage_id`, `paths` (`pipeline`, `target_repo`, `target`, `private`, `records`, `env_file`), `dry_run`, `prepared`, `items`, `prior`, `prior_items`, `rerun`, `attempt`, `since`, `gates`, `host_attested`, `demo_gate`, `change_order`, `commit_trailer`, `max_agents`, `allow_over_budget`, `checkpoint`. The launcher (§10.2) adds `pipeline`, `engagement`, `gates`, `prior`, `prior_items` and, for clients, `demo_gate` from disk; the orchestrator writes the others to `$HOME/engagements/<id>/args-<S>.json`.
 
 ### 10.2 What the driver does
 - **Inputs:** pipeline.json, engagement.json, gates.json and, when continuing, prior and prior_items are embedded in a per-stage launcher script that calls run-stage.js with `workflow({ scriptPath })`; the Workflow call names only the launcher (runbook 2(f)). Workflow scripts cannot read files, and a Workflow script is capped at 524288 bytes. pipeline.json alone is about 500 KB as compact JSON, so it cannot be passed inline, and a launcher that embedded all of it would leave almost no room for the rest. `make-launcher.py` writes `$HOME/engagements/<id>/launch-<S>.workflow.js` from:
   - the args file `$HOME/engagements/<id>/args-<S>.json`, which holds the non-file args;
   - pipeline.json sliced: the top-level keys, the stage being run in full, and every other stage reduced to `id`, `slug`, `title`, `applies_to`, `offers`, `offer_note` and `bootstrap_only`;
   - engagement.json, and gates.json when present;
+  - for a client, `demo_gate`: what the release pinned on this host says about the S6 gate of the demo for the source kind (the pinned sha, `kind_demos[source.kind]` there and that demo's `S6.approved` there);
   - with `--prior`, the `results` and `items` of `runs/<S>.json` (`runs/S1-CO-NNN.json` for a change order).
 
   It refuses a launcher over 500,000 bytes (exit 2). Regenerate the launcher after any change to what it embeds: the args (the dry run and the real run differ), engagement.json, gates.json or a new runs file. In client sessions it runs through mp-run, because the Bash hook allows only mp-run and mp-data calls.
-- **Validates first.** Problems block a real run and come back from a dry run: engagement lint (ids, slug, `db_name`, unfilled `<...>` markers, source kind), unresolved `{{...}}`, owned paths that overlap between tasks that can run at the same time, commands that start with `!` or span more than one line, an mp-data call that is not standalone, a leftover stage `preflight` key, unknown offer keys, bad fan-out item ids, and the client preconditions (host attested, consent and AI terms, local execution, `redact` always, a records path outside the pipeline repo, purchased offer, `target.mode` `local` only for stages of an offer sold that way, prerequisite gate, S1 deposit before S2, `database.stage1` before S3, an approved S1 before a change order, a design-only `.accdt` without `data_copy` for S2 or S3).
+- **Validates first.** Problems block a real run and come back from a dry run: engagement lint (ids, slug, `db_name`, unfilled `<...>` markers, source kind), unresolved `{{...}}`, owned paths that overlap between tasks that can run at the same time, commands that start with `!` or span more than one line, an mp-data call that is not standalone, a leftover stage `preflight` key, unknown offer keys, bad fan-out item ids, and the client preconditions (host attested, the pinned release holding the S6 date of the demo for the source kind (`demo_gate`), consent and AI terms, local execution, `redact` always, a records path outside the pipeline repo, purchased offer, `target.mode` `local` only for stages of an offer sold that way, prerequisite gate, S1 deposit before S2, `database.stage1` before S3, an approved S1 before a change order, a design-only `.accdt` without `data_copy` for S2 or S3).
 - **Derives the environment list** for the stage from `environment[].stages` and `kinds`, in `pipeline.json` order, filled but never wrapped. The orchestrator evaluates each `when`.
 - **Drops tasks that don't apply** (`applies_to`, `bootstrap_only`, `change_order_only`, `skip_if`) and the edges to them. A stage that doesn't apply to the source kind (S3 for xlsm) returns ready with nothing to do.
 - **Anchors every command** for one agent slot in one of three forms: a data-plane call `mp-data --slot <slot> …`; `mp-run --eng … --slot <slot> -- '<command>'`; or, in S0 bootstrap only, `. <env_file> && export MP_DB_SUFFIX=<slot> && cd <pipeline> && { <command>; }`. Prompts show the exact strings. A task that reports done with a missing, reworded or failed check is blocked.
@@ -539,7 +540,7 @@ The `environment` list in `pipeline.json` is the source of truth; this table is 
 
 | Check | Found here | What handles it (environment item, or the command that does) |
 |---|---|---|
-| OS and rights | Ubuntu 26.04 LTS; no sudo; the system Python is externally managed (PEP 668) | every fix installs in user space, mostly under `$HOME/.local`; `docker`, `gh`, `bwrap` and `workflow_size` only check and stop (they need sudo, your login or a manual setting); the optional `libreoffice` only checks |
+| OS and rights | Ubuntu 26.04 LTS; no sudo; the system Python is externally managed (PEP 668) | every fix installs in user space, mostly under `$HOME/.local`; `docker`, `gh`, `bwrap`, `demo_gate` and `workflow_size` only check and stop (they need sudo, your login, a manual setting or a pin); the optional `libreoffice` only checks |
 | Python, uv | Python 3.14.4 only; no uv | `uv` (0.13.1 in its own venv), `python313` (3.13.16) |
 | jq | 1.8.1 | `jq` (installs the pinned 1.8.1 binary when 1.7 or 1.8 is missing) |
 | Java | none | `jdk` (Temurin 21.0.12.1+1, a 207 MB download; every stage and source kind) |
@@ -724,12 +725,12 @@ All numbers are estimates. `log.md` records the real ones (agents, tokens, cost 
 | 0 | Setup: repos, plan files, driver test, first environment preflight | – | 30–60 min, plus the first preflight's downloads (the JDK is 207 MB) |
 | 1–7 | `northwind-demo` S0 → S6 | 51/101 | gates 390 min (6.5 h) by the gate estimates, plus PR reviews about 3.5 h |
 | 8–13 | `invoicegen-demo` S0–S2, S4–S6 | 46/91 | gates 360 min (6 h), plus PR reviews |
-| 14+ | First client, delivery mode, every stage | 48/95 (S3 is 5/10 of it) | gates are client meetings; the S3 cutover alone is about 3 hours |
+| 8+ (Access), 14+ (Excel) | First client, delivery mode, every stage | 48/95 (S3 is 5/10 of it) | gates are client meetings; the S3 cutover alone is about 3 hours |
 
 - Gate minutes come from `gate.est_minutes`: S0 25, S1 90, S2 40, S3 30, S4 40, S5 60, S6 105.
 - The full engagement matrix (4 datasets × 2 databases for the demos) is the slowest command. S5 runs it once in its exit criteria. S6 runs it up to 4 times: S6.report's acceptance, the verify of each of the 2 S6.audit reviewers, and the exit criteria.
 - Run northwind-demo through its S6 gate before invoicegen-demo starts: that gate makes the demo repo public, and invoicegen-demo then works in public.
-- A client's work waits only for the demo of its source kind (`kind_demos`, runbook 1.12): an Access client can start after order 7, while invoicegen-demo is still to run; an Excel client waits for order 13.
+- A client's work waits only for the demo of its source kind (`kind_demos`, runbook 1.12): an Access client can start after order 7, while invoicegen-demo is still to run; an Excel client waits for order 13. While they overlap, invoicegen-demo's stages run on a host without the client-host marker (runbook 0.8), and the Access client picks up invoicegen-demo's merges (templates, toolkit, stage prompts) at each new stage branch and at the next pin: review them at each client 2(a), and do not re-pin mid-engagement only for an Excel client (runbook, prerequisite before 1.5).
 
 ### 13.5 Starting it: sample prompts
 Every prompt that runs a workflow names it explicitly (the run-stage workflow, called through its per-stage launcher, or the probe's one-agent workflow in C2), which is the opt-in the Workflow tool requires. A1 and C1 run no workflow. Each is a block you can paste.

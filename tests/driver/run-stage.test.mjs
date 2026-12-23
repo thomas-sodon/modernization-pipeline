@@ -28,11 +28,13 @@
 // the failure scenarios (missing acceptance report, empty exit criteria, fix rounds with descendants,
 // reviewer failure, bad fan-out items, prior reuse, rerun, checkpoint, skip_if, lenses_by_kind, offers
 // and gates, target.mode local, database.stage1 at S3, change-order report file), checks the kind_demos
-// map and the demo_gate item (the demo a client's source kind needs), and prints the agent
-// estimate table used in proposal §7 and §13.4.
-// When bash and jq are on PATH it also runs the mssql item's `when` against each engagement and the
-// demo_gate check against fake pinned releases for each source kind. The launcher
-// checks need python3 on PATH; without it they are skipped with a note.
+// map, the demo_gate item and the driver's args.demo_gate refusal (the demo a client's source kind needs),
+// and prints the agent estimate table used in proposal §7 and §13.4.
+// When bash and jq are on PATH it also runs the mssql item's `when` against each engagement, the
+// demo_gate check against fake pinned releases for each source kind (also with jq only in
+// $HOME/.local/bin) and the mp_data fix against a fake pin. Under CI (CI set) a missing jq fails
+// instead of skipping those. The launcher checks need python3 on PATH; without it they are skipped
+// with a note; they run make-launcher.py with HOME set to a fake host that pins a release.
 
 import fs from 'node:fs'
 import os from 'node:os'
@@ -260,9 +262,13 @@ const CLIENT_GATES = {
   S1: { approved: '2026-10-20', signed_by: 'J. Smith, Operations Director', rules_sha256: 'a'.repeat(64), rules_md_sha256: 'b'.repeat(64), deposit_received: true },
   S2: { approved: '2026-11-03' }, S3: { approved: '2026-11-10' }, S4: { approved: '2026-11-20' }, S5: { approved: '2026-12-04' },
 }
+// What make-launcher.py embeds for the (Access) client on a host whose pin holds the northwind-demo S6 gate.
+const NW_GATES = readJson(path.join(ENG_DIR, 'northwind-demo', 'gates.json'), 'northwind-demo/gates.json')
+const PIN_SHA = '0123456789abcdef0123456789abcdef01234567'
+const CLIENT_DEMO_GATE = { release: PIN_SHA, demo: 'northwind-demo', approved: (NW_GATES.S6 || {}).approved }
 function clientArgs(stage_id, extra = {}) {
   return {
-    pipeline: PIPE, engagement: clone(CLIENT), stage_id, prepared: stage_id, host_attested: true, gates: clone(CLIENT_GATES),
+    pipeline: PIPE, engagement: clone(CLIENT), stage_id, prepared: stage_id, host_attested: true, gates: clone(CLIENT_GATES), demo_gate: clone(CLIENT_DEMO_GATE),
     paths: { pipeline: PIPELINE_DIR, target_repo: CLIENT_REPO, target: CLIENT_REPO, private: `${HOME}/engagements/${CLIENT_ID}/private`, records: CLIENT_RECORDS, env_file: ENV_FILE },
     ...extra,
   }
@@ -361,7 +367,7 @@ await block('dry runs: every stage, both demos and a filled client', async () =>
 head('Launcher: make-launcher.py gives the same dry run as the full pipeline.json')
 await block('launcher (make-launcher.py)', async () => {
   const LIMIT = 500000
-  const NOT_IN_ARGS = ['pipeline', 'engagement', 'gates', 'prior', 'prior_items', 'stage_id']
+  const NOT_IN_ARGS = ['pipeline', 'engagement', 'gates', 'prior', 'prior_items', 'demo_gate', 'stage_id']
   const argsFileOf = a => Object.fromEntries(Object.entries(a).filter(([k, v]) => !NOT_IN_ARGS.includes(k) && v !== undefined))
   const py = spawnSync('python3', ['-I', '-c', 'pass'], { stdio: 'ignore' })
   if (py.error || py.status !== 0) { console.log('  note: python3 not found, so make-launcher.py was not run'); return }
@@ -373,7 +379,17 @@ await block('launcher (make-launcher.py)', async () => {
     let pipeDir = path.dirname(path.resolve(PIPELINE_JSON))
     if (path.basename(PIPELINE_JSON) !== 'pipeline.json') { pipeDir = path.join(tmp, 'pipeline'); fs.mkdirSync(pipeDir); fs.copyFileSync(PIPELINE_JSON, path.join(pipeDir, 'pipeline.json')) }
     const driverPath = path.resolve(DRIVER)
-    const makeLauncher = (rec, st, argsFile, out) => spawnSync('python3', ['-I', path.resolve(MAKE_LAUNCHER), '--pipeline', pipeDir, '--records', rec, '--stage', st, '--args', argsFile, '--out', out, '--driver', driverPath], { encoding: 'utf8' })
+    // A fake host for make-launcher.py's demo_gate: a pin and its release (pipeline.json, northwind-demo's gates.json).
+    const fakeHome = path.join(tmp, 'home')
+    const share = path.join(fakeHome, '.local/share/modernization')
+    fs.mkdirSync(path.join(share, `toolkit@${PIN_SHA}`, 'engagements', 'northwind-demo'), { recursive: true })
+    fs.writeFileSync(path.join(share, 'toolkit.pin'), `${PIN_SHA}\n`)
+    fs.writeFileSync(path.join(share, `toolkit@${PIN_SHA}`, 'pipeline.json'), JSON.stringify(PIPE))
+    fs.writeFileSync(path.join(share, `toolkit@${PIN_SHA}`, 'engagements', 'northwind-demo', 'gates.json'), JSON.stringify(NW_GATES))
+    const emptyHome = path.join(tmp, 'empty-home')
+    fs.mkdirSync(emptyHome)
+    const makeLauncher = (rec, st, argsFile, out, home = fakeHome) => spawnSync('python3', ['-I', path.resolve(MAKE_LAUNCHER), '--pipeline', pipeDir, '--records', rec, '--stage', st, '--args', argsFile, '--out', out, '--driver', driverPath], { encoding: 'utf8', env: { ...process.env, HOME: home } })
+    const embedded = out => { const l = fs.readFileSync(out, 'utf8').split('\n').find(x => x.startsWith('const A = ')); return l ? JSON.parse(l.slice('const A = '.length)) : null }
     // One records dir per engagement: engagement.json, and gates.json for the client.
     const recordsFor = (who, a) => {
       const rec = path.join(tmp, who)
@@ -415,6 +431,9 @@ await block('launcher (make-launcher.py)', async () => {
       const differ = full.result && res ? [...new Set([...Object.keys(full.result), ...Object.keys(res)])].filter(k => !isDeepStrictEqual(full.result[k], res[k])) : []
       check(`${who} ${st}: the launcher's dry run equals the dry run with the full pipeline.json`, !!full.result && !full.error && !!via && !via.error && via.calls.length === 0 && isDeepStrictEqual(res, full.result), full.error || (via && via.error) || `differs at ${differ.join(', ') || '(no result)'}`)
       check(`${who} ${st}: the launcher calls workflow() with the driver's scriptPath`, !!ref && ref.scriptPath === driverPath, ref)
+      const dg = (embedded(out) || {}).demo_gate
+      if (who === 'client') check(`client ${st}: the launcher embeds demo_gate from the pinned release`, isDeepStrictEqual(dg, CLIENT_DEMO_GATE), dg)
+      else check(`${who} ${st}: a demo launcher embeds no demo_gate`, dg === undefined, dg)
     }
     check('every launcher embeds the run stage in full and every other stage as a stub (no tasks)', notSliced.length === 0, notSliced)
     console.log(`  note: ${cases.length} launchers, largest ${largest} bytes (limit ${LIMIT})`)
@@ -425,6 +444,35 @@ await block('launcher (make-launcher.py)', async () => {
     const badOut = path.join(tmp, 'launch-refused.workflow.js')
     const bad = makeLauncher(recordsFor('northwind-demo', nwArgs), 'S2', badArgs, badOut)
     check('make-launcher.py exits 2 and writes no launcher when the args file holds pipeline', bad.status === 2 && !fs.existsSync(badOut) && /pipeline/.test(bad.stderr), `exit ${bad.status}: ${bad.stderr}`)
+    // demo_gate comes only from the pin, never from the args file.
+    const cArgs = clientArgs('S0', { dry_run: true })
+    const forged = path.join(tmp, 'args-with-demo-gate.json')
+    fs.writeFileSync(forged, JSON.stringify({ ...argsFileOf(cArgs), demo_gate: CLIENT_DEMO_GATE }))
+    const forgedOut = path.join(tmp, 'launch-forged.workflow.js')
+    const fg = makeLauncher(recordsFor('client', cArgs), 'S0', forged, forgedOut)
+    check('make-launcher.py exits 2 and writes no launcher when the args file holds demo_gate', fg.status === 2 && !fs.existsSync(forgedOut) && /demo_gate/.test(fg.stderr), `exit ${fg.status}: ${fg.stderr}`)
+    // A client launcher made on a host without a pin, or for a kind whose demo has no S6 gate in the release:
+    // make-launcher.py still writes it, and the driver's dry run reports the demo_gate problem.
+    const viaLauncher = async out => { let via = null; await new AsyncFunction('workflow', fs.readFileSync(out, 'utf8').replace(/^export const meta/m, 'const meta'))(async (r, la) => { via = await runDriver(la); return via.result }); return via }
+    const cArgsFile = path.join(tmp, 'args-client-S0-plain.json')
+    fs.writeFileSync(cArgsFile, JSON.stringify(argsFileOf(cArgs)))
+    const noPinOut = path.join(tmp, 'launch-no-pin.workflow.js')
+    const np = makeLauncher(recordsFor('client', cArgs), 'S0', cArgsFile, noPinOut, emptyHome)
+    const npGate = np.status === 0 ? (embedded(noPinOut) || {}).demo_gate : undefined
+    check('client launcher on a host without a pin: written, with demo_gate all null', np.status === 0 && isDeepStrictEqual(npGate, { release: null, demo: null, approved: null }), np.status === 0 ? npGate : `exit ${np.status}: ${np.stderr}`)
+    const npVia = np.status === 0 ? await viaLauncher(noPinOut) : null
+    check('client launcher on a host without a pin: the dry run has the demo_gate problem', !!npVia && problemsOf(npVia).some(p => p.startsWith('client engagement: args.demo_gate must show')), npVia && problemsOf(npVia))
+    const xl = clone(CLIENT); xl.source.kind = 'xlsm'; xl.commercial = { ...xl.commercial, tier: 'assessment', purchased: ['assessment'] }
+    const xlRec = path.join(tmp, 'client-xlsm')
+    fs.mkdirSync(xlRec)
+    fs.writeFileSync(path.join(xlRec, 'engagement.json'), JSON.stringify(xl))
+    fs.writeFileSync(path.join(xlRec, 'gates.json'), JSON.stringify(CLIENT_GATES))
+    const xlOut = path.join(tmp, 'launch-xlsm.workflow.js')
+    const xm = makeLauncher(xlRec, 'S0', cArgsFile, xlOut)
+    const xmGate = xm.status === 0 ? (embedded(xlOut) || {}).demo_gate : undefined
+    check('xlsm client launcher on a pin without the invoicegen-demo S6 gate: demo_gate names invoicegen-demo with approved null', xm.status === 0 && isDeepStrictEqual(xmGate, { release: PIN_SHA, demo: 'invoicegen-demo', approved: null }), xm.status === 0 ? xmGate : `exit ${xm.status}: ${xm.stderr}`)
+    const xmVia = xm.status === 0 ? await viaLauncher(xlOut) : null
+    check('xlsm client launcher on that pin: the dry run has the demo_gate problem for invoicegen-demo', !!xmVia && problemsOf(xmVia).some(p => p.startsWith('client engagement: args.demo_gate must show') && p.includes('invoicegen-demo')), xmVia && problemsOf(xmVia))
   } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
 })
 
@@ -800,6 +848,25 @@ await block('lenses_by_kind: the workbook demo\'s S2 reviewers get the workbook 
 await block('Offers, gates and client preconditions', async () => {
   const probs = async (mut, st = 'S2') => { const a = clientArgs(st, { dry_run: true }); mut(a); return problemsOf(await runDriver(a)) }
   check('client without host attestation: problem', (await probs(a => { a.host_attested = false })).some(p => /host_attested/.test(p)))
+  const DG_MSG = 'client engagement: args.demo_gate must show that the pinned toolkit release holds the S6 approval date of '
+  check('client without demo_gate: problem', (await probs(a => { delete a.demo_gate })).some(p => p.startsWith(`${DG_MSG}northwind-demo`)))
+  for (const [what, v] of [['an empty string', ''], ['true', true], ['null', null], ['a non-date', 'soon'], ['a date with a time', '2026-10-17T10:00'], ['a date and a newline', '2026-10-17\n']]) {
+    check(`client whose demo_gate.approved is ${what}: problem`, (await probs(a => { a.demo_gate.approved = v })).some(p => p.startsWith(DG_MSG)))
+  }
+  check('client whose demo_gate names another demo: problem', (await probs(a => { a.demo_gate.demo = 'invoicegen-demo' })).some(p => p.startsWith(`${DG_MSG}northwind-demo`)))
+  const xlsmAssess = a => { a.engagement.source.kind = 'xlsm'; a.engagement.commercial.purchased = ['assessment'] }
+  check('xlsm client with only the northwind-demo gate: problem naming invoicegen-demo', (await probs(xlsmAssess, 'S0')).some(p => p.startsWith(`${DG_MSG}invoicegen-demo`)))
+  const xlsmOk = await probs(a => { xlsmAssess(a); a.demo_gate = { release: PIN_SHA, demo: 'invoicegen-demo', approved: '2027-01-15' } }, 'S0')
+  check('xlsm client with the invoicegen-demo S6 gate: no problem', xlsmOk.length === 0, xlsmOk)
+  for (const k of ['vcs-export', 'accdb', 'mdb']) {
+    const ps = await probs(a => { a.engagement.source.kind = k; a.engagement.commercial.purchased = ['assessment'] }, 'S0')
+    check(`${k} client with the northwind-demo S6 gate: no problem`, ps.length === 0, ps)
+  }
+  const noMap = clientArgs('S2', { dry_run: true }); noMap.pipeline = clone(PIPE); delete noMap.pipeline.kind_demos
+  check('client with a pipeline.json without kind_demos: problem', problemsOf(await runDriver(noMap)).some(p => p === 'client engagement: pipeline.json kind_demos names no demo for source kind accdt'))
+  const noGate = clientArgs('S2'); delete noGate.demo_gate
+  const thrownGate = await runDriver(noGate)
+  check('client real run without demo_gate throws before any agent', !!thrownGate.error && thrownGate.calls.length === 0 && thrownGate.error.includes(DG_MSG), thrownGate.error)
   check('client without consent date: problem', (await probs(a => { a.engagement.data_policy.client_consent.signed_on = null })).some(p => /client_consent/.test(p)))
   check('client with cloud execution: problem', (await probs(a => { a.engagement.data_policy.execution = 'cloud-allowed' })).some(p => /execution/.test(p)))
   check('client S2 without the S1 deposit: problem', (await probs(a => { a.gates.S1.deposit_received = false })).some(p => /deposit/.test(p)))
@@ -1069,7 +1136,8 @@ await block('(c) environment list per engagement and stage', async () => {
         check(`(c) mssql when ${usesMssql(e) ? 'passes' : 'fails'} for ${name}`, usesMssql(e) ? st === 0 : st !== 0, `exit ${st}`)
       }
     } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
-  } else console.log('  note: jq (or bash) not found, so the mssql when was not executed')
+  } else if (process.env.CI && mssqlItem && mssqlItem.when) check('jq is on PATH under CI, so the mssql when runs', false, 'install jq (ci.yml installs it with bubblewrap)')
+  else console.log('  note: jq (or bash) not found, so the mssql when was not executed')
   const p = clone(PIPE); p.stages.find(s => s.id === 'S2').preflight = ['uv']
   check('(c) a stage preflight key is a problem', problemsOf(await runDriver({ ...nw('S4', { dry_run: true }), pipeline: p })).some(x => x === 'S2: remove stage preflight; environment[].stages is the source'))
   const p2 = clone(PIPE); p2.environment.push({ id: 'extra', stages: ['S9'], check: 'true' })
@@ -1108,23 +1176,35 @@ await block('client demo gate per source kind', async () => {
   const thrown = await runDriver(oddRun)
   check('client with an unknown source kind (xlsb): a real run throws before any agent', !!thrown.error && thrown.calls.length === 0 && /source\.kind must be one of/.test(thrown.error), thrown.error)
 
-  // Run the check itself on a fake host: a pin, its release (pipeline.json and the demos' gates.json at that
-  // commit) and one engagement.json.
-  const hasTool = t => spawnSync('bash', ['-c', `command -v ${t}`], { stdio: 'ignore' }).status === 0
-  if (!item || !hasTool('jq')) { console.log('  note: jq (or bash) not found, so the demo_gate check was not executed'); return }
-  const SHA = '0123456789abcdef0123456789abcdef01234567'
-  const NW_GATES = readJson(path.join(ENG_DIR, 'northwind-demo', 'gates.json'), 'northwind-demo/gates.json')
+  // Run the check itself on a fake host: the env file, a pin, its release (pipeline.json and the demos'
+  // gates.json at that commit) and one engagement.json.
+  const which = t => (spawnSync('bash', ['-c', `command -v ${t}`], { encoding: 'utf8' }).stdout || '').trim()
+  const JQ = which('jq')
+  if (!item || !JQ) {
+    if (process.env.CI) check('jq is on PATH under CI, so the demo_gate and mp_data checks run', false, 'install jq (ci.yml installs it with bubblewrap)')
+    else console.log('  note: jq (or bash) not found, so the demo_gate check and the mp_data fix were not executed')
+    return
+  }
+  const SHA = PIN_SHA
   const NW_NO_S6 = Object.fromEntries(Object.entries(NW_GATES).filter(([k]) => k !== 'S6'))
   const IG_S6 = { S0: { approved: '2027-01-04' }, S5: { approved: '2027-01-12' }, S6: { approved: '2027-01-15' } }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-demo-gate-'))
   try {
     const filled = (await runDriver(clientArgs('S0', { dry_run: true }))).result.environment.find(x => x.id === 'demo_gate').check.split(`${CLIENT_RECORDS}/engagement.json`).join(`${tmp}/records/engagement.json`)
-    const run = ({ eng, pin = true, kindDemos = true, gates = { 'northwind-demo': NW_GATES } }) => {
-      for (const d of ['home', 'records']) fs.rmSync(path.join(tmp, d), { recursive: true, force: true })
-      const share = path.join(tmp, 'home/.local/share/modernization')
+    const ENV_PREFIX = '. $HOME/.config/modernization/env && '
+    check('demo_gate sources the env file first, like the other items that use jq', filled.startsWith(ENV_PREFIX), filled.slice(0, 80))
+    const home = path.join(tmp, 'home')
+    // jqOnlyInHome: PATH holds only cat (in tmp/bin), and jq is only in $HOME/.local/bin, where the jq item's fix puts it.
+    const run = ({ eng, pin = true, kindDemos = true, gates = { 'northwind-demo': NW_GATES }, envFile = true, jqOnlyInHome = false, cmd = filled }) => {
+      for (const d of ['home', 'records', 'bin']) fs.rmSync(path.join(tmp, d), { recursive: true, force: true })
+      const share = path.join(home, '.local/share/modernization')
       const rel = path.join(share, `toolkit@${SHA}`)
       fs.mkdirSync(rel, { recursive: true })
       fs.mkdirSync(path.join(tmp, 'records'))
+      if (envFile) {
+        fs.mkdirSync(path.join(home, '.config/modernization'), { recursive: true })
+        fs.writeFileSync(path.join(home, '.config/modernization/env'), `export PATH=${home}/.local/bin:$PATH\n`)
+      }
       if (pin) fs.writeFileSync(path.join(share, 'toolkit.pin'), `${SHA}\n`)
       const pj = clone(PIPE)
       if (!kindDemos) delete pj.kind_demos
@@ -1134,8 +1214,16 @@ await block('client demo gate per source kind', async () => {
         fs.writeFileSync(path.join(rel, 'engagements', d, 'gates.json'), JSON.stringify(g))
       }
       if (eng) fs.writeFileSync(path.join(tmp, 'records/engagement.json'), JSON.stringify(eng))
-      const r = spawnSync('bash', ['-c', filled], { env: { ...process.env, HOME: path.join(tmp, 'home') }, encoding: 'utf8' })
-      return { status: r.status, out: `${r.stdout || ''}${r.stderr || ''}`.trim() }
+      let env = { ...process.env, HOME: home }
+      if (jqOnlyInHome) {
+        fs.mkdirSync(path.join(home, '.local/bin'), { recursive: true })
+        fs.symlinkSync(JQ, path.join(home, '.local/bin/jq'))
+        fs.mkdirSync(path.join(tmp, 'bin'))
+        fs.symlinkSync(which('cat'), path.join(tmp, 'bin/cat'))
+        env = { HOME: home, PATH: path.join(tmp, 'bin') }
+      }
+      const r = spawnSync(jqOnlyInHome ? which('bash') : 'bash', ['-c', cmd], { env, encoding: 'utf8' })
+      return { status: r.status, out: `${r.stdout || ''}${r.stderr || ''}`.trim(), err: (r.stderr || '').trim() }
     }
     const client = kind => { const e = clone(CLIENT); e.source.kind = kind; return e }
     for (const k of ACCESS) {
@@ -1148,20 +1236,69 @@ await block('client demo gate per source kind', async () => {
     check('demo_gate refuses an xlsm client when invoicegen-demo has gates up to S5 but not S6', x2.status !== 0, x2)
     const x3 = run({ eng: client('xlsm'), gates: { 'northwind-demo': NW_GATES, 'invoicegen-demo': IG_S6 } })
     check('demo_gate passes for an xlsm client once the release holds the invoicegen-demo S6 gate', x3.status === 0 && x3.out.includes('invoicegen-demo') && x3.out.includes('2027-01-15'), x3)
+    check('demo_gate says why it refuses an xlsm client without the invoicegen-demo S6 gate', x1.err.includes('demo_gate: the pinned release holds no S6 approval date for invoicegen-demo'), x1)
     const u = run({ eng: client('xlsb'), gates: { 'northwind-demo': NW_GATES, 'invoicegen-demo': IG_S6 } })
-    check('demo_gate refuses a source kind that kind_demos does not name (xlsb), even with both demos through S6', u.status !== 0, u)
+    check('demo_gate refuses a source kind that kind_demos does not name (xlsb), even with both demos through S6, and says why', u.status !== 0 && u.err.includes('demo_gate: no kind_demos entry for this source.kind'), u)
+    const marker = run({ eng: client('<accdt | vcs-export | accdb | mdb | xlsm>') })
+    check('demo_gate refuses the unfilled template kind and says why', marker.status !== 0 && marker.err.includes('no kind_demos entry'), marker)
+    const noKind = clone(CLIENT); delete noKind.source.kind
+    const nk = run({ eng: noKind })
+    check('demo_gate refuses a client without source.kind and says why', nk.status !== 0 && nk.err.includes('no kind_demos entry'), nk)
+    // S6.approved must be a date, as the driver's isDate requires: jq -e alone would accept "" or true.
+    for (const [what, v] of [['an empty string', ''], ['true', true], ['a non-date', 'soon'], ['a date with a time', '2026-10-17T10:00'], ['a date and a newline', '2026-10-17\n']]) {
+      const r = run({ eng: client('accdt'), gates: { 'northwind-demo': { ...NW_GATES, S6: { ...NW_GATES.S6, approved: v } } } })
+      check(`demo_gate refuses an Access client when northwind-demo S6.approved is ${what}`, r.status !== 0 && r.err.includes('no S6 approval date for northwind-demo'), r)
+    }
     const a1 = run({ eng: client('accdt'), gates: { 'northwind-demo': NW_NO_S6 } })
     check('demo_gate refuses an Access client when the release has no northwind-demo S6 gate', a1.status !== 0, a1)
     const a2 = run({ eng: client('accdt'), kindDemos: false })
     check('demo_gate refuses a client when the pinned release has no kind_demos (pinned before this rule)', a2.status !== 0, a2)
     const a3 = run({ eng: client('accdt'), pin: false })
-    check('demo_gate refuses a client when nothing is pinned', a3.status !== 0, a3)
+    check('demo_gate refuses a client when nothing is pinned, and says so', a3.status !== 0 && a3.err.includes('demo_gate: nothing is pinned on this host'), a3)
+    const a5 = run({ eng: client('accdt'), envFile: false })
+    check('demo_gate fails when the env file is missing (the env_file item comes first and makes it)', a5.status !== 0, a5)
     const a4 = run({ eng: null })
     check('demo_gate fails when engagement.json cannot be read', a4.status !== 0, a4)
     for (const d of ['northwind-demo', 'invoicegen-demo']) {
       const r = run({ eng: ENG[d], pin: false, gates: {} })
       check(`demo_gate passes at once for ${d} (bootstrap true), with no pin and no gates`, r.status === 0, r)
     }
+    // jq only in $HOME/.local/bin (the jq item's fix) and not on the caller's PATH: the env file puts it there.
+    const bare = run({ eng: ENG['northwind-demo'], pin: false, gates: {}, jqOnlyInHome: true, cmd: 'command -v jq' })
+    check('test setup: with jqOnlyInHome, jq is not on PATH before the env file is sourced', bare.status !== 0, bare)
+    for (const d of ['northwind-demo', 'invoicegen-demo']) {
+      const r = run({ eng: ENG[d], pin: false, gates: {}, jqOnlyInHome: true })
+      check(`demo_gate passes for ${d} when jq is only in $HOME/.local/bin`, r.status === 0, r)
+      const old = run({ eng: ENG[d], pin: false, gates: {}, jqOnlyInHome: true, cmd: filled.slice(ENV_PREFIX.length) })
+      check(`without the env-file prefix, demo_gate would fail for ${d} when jq is only in $HOME/.local/bin`, old.status !== 0, old)
+    }
+    const ja = run({ eng: client('accdt'), jqOnlyInHome: true })
+    check('demo_gate passes for an Access client when jq is only in $HOME/.local/bin', ja.status === 0 && ja.out.includes('northwind-demo'), ja)
+
+    // The mp_data fix: a demo never reinstalls mp-data, mp-run and mp-bash-hook on a host with a client pin.
+    const PIPE_TMP = path.join(tmp, 'pipeline')
+    const fixFilled = (await runDriver(nw('S1', { dry_run: true }))).result.environment.find(x => x.id === 'mp_data').fix
+      .split(NW_ENG).join(`${tmp}/records/engagement.json`).split(`${PIPELINE_DIR}/scripts/`).join(`${PIPE_TMP}/scripts/`)
+    check('mp_data fix filled with the fake paths', !fixFilled.includes(PIPELINE_DIR) && fixFilled.includes(`${PIPE_TMP}/scripts/install-mp-data.sh`), fixFilled)
+    const fakeInstall = (dir, mark) => { fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true }); fs.writeFileSync(path.join(dir, 'scripts/install-mp-data.sh'), `#!/bin/bash\necho ${mark} > "$HOME/installed"\n`, { mode: 0o755 }) }
+    const runFix = ({ eng, pin }) => {
+      fs.rmSync(PIPE_TMP, { recursive: true, force: true })
+      fakeInstall(PIPE_TMP, 'checkout')
+      // run() lays out the host (env file, pin, release) and runs a no-op; then the release gets its own install script.
+      run({ eng, pin, gates: {}, cmd: 'true' })
+      fakeInstall(path.join(home, `.local/share/modernization/toolkit@${SHA}`), 'release')
+      const r = spawnSync('bash', ['-c', fixFilled], { env: { ...process.env, HOME: home }, encoding: 'utf8' })
+      const installed = fs.existsSync(path.join(home, 'installed')) ? fs.readFileSync(path.join(home, 'installed'), 'utf8').trim() : null
+      return { status: r.status, err: (r.stderr || '').trim(), installed }
+    }
+    const f1 = runFix({ eng: ENG['northwind-demo'], pin: true })
+    check('mp_data fix refuses a demo on a host with a client pin and installs nothing', f1.status !== 0 && f1.installed === null && f1.err.includes('mp_data: a client pin exists on this host'), f1)
+    const f2 = runFix({ eng: ENG['invoicegen-demo'], pin: false })
+    check('mp_data fix installs a demo from the pipeline checkout when nothing is pinned', f2.status === 0 && f2.installed === 'checkout', f2)
+    const f3 = runFix({ eng: client('accdt'), pin: true })
+    check('mp_data fix installs a client from the pinned release', f3.status === 0 && f3.installed === 'release', f3)
+    const f4 = runFix({ eng: client('accdt'), pin: false })
+    check('mp_data fix installs a client from the pipeline checkout before the first pin (the check still fails until pin)', f4.status === 0 && f4.installed === 'checkout', f4)
   } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
 })
 

@@ -19,10 +19,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: Install bubblewrap (test_mp_run.py and mp-data's jail)
+      - name: Install bubblewrap (test_mp_run.py and mp-data's jail) and jq (the driver test's environment checks)
         run: |
           sudo apt-get update
-          sudo apt-get install -y bubblewrap
+          sudo apt-get install -y bubblewrap jq
           if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
