@@ -3,7 +3,7 @@
 _Trimmed on 2026-12-23 for this public repository. This is the plan the pipeline was built from in October 2026, cut down to why the pipeline exists and what it offers: the thesis, the evidence, the standard target, the delivery pipeline, the trust measures, the offer and the public demo. The customer and channel plan (§5), the validation timeline and gates (§8), the financial model (§9), the risk table (§10) and the original build steps ("Next steps" and "Verification") were internal and are not published, and internal planning details were removed from the kept sections too. Section numbers are unchanged, so references from [proposal.md](proposal.md) and `pipeline.json` still point to the right place; a few of them cite the removed sections. What was actually built differs from this plan in places: [proposal.md](proposal.md) records the decisions._
 
 ## Context
-The plan was written for an experienced developer who knows **Django** best, building this as a long-term bet and selling in the **US**. From five researched ideas, this one was chosen:
+The plan picks **Django** as the standard target and US small businesses as the market, as a long-term bet. From five researched ideas, this one was chosen:
 
 > Fixed-price migration of small and mid-size businesses' MS Access databases, Excel VBA workbooks and VB6 apps to modern web apps. It starts as a service and becomes a tool later.
 

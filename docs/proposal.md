@@ -717,7 +717,7 @@ flowchart TD
 ```
 
 ### 13.4 Bootstrap schedule and estimates
-All numbers are estimates. `log.md` records the real ones (agents, tokens, cost and your minutes, runbook section 3). The Recalibration block of runbook section 3 compares them with the estimate after each engagement; `estimate.toml` changes only by a pipeline PR after at least 3 engagements, and the figures also check the business plan's AI-cost line ($100–400 per project).
+All numbers are estimates. `log.md` records the real ones (agents, tokens, cost and your minutes, runbook section 3). The Recalibration block of runbook section 3 compares them with the estimate after each engagement; `estimate.toml` changes only by a pipeline PR after at least 3 engagements, and the figures are recorded as each engagement's AI cost.
 
 | Order | Run | Agents, typical/worst | Your time |
 |---|---|---|---|
