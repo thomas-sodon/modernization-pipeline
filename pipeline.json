@@ -37,6 +37,14 @@
     "mdb",
     "xlsm"
   ],
+  "_kind_demos": "Source kind -> the demo engagement that proves the pipeline for that kind. A client engagement may start only when the toolkit release it uses holds the S6 gate of the demo for its source kind: northwind-demo (Access) for accdt, vcs-export, accdb and mdb; invoicegen-demo (Excel) for xlsm. Every source kind has an entry. docs/runbook.md 1.12 reads this map on origin/main before pinning; the demo_gate environment item reads it in the pinned release before every client stage.",
+  "kind_demos": {
+    "accdt": "northwind-demo",
+    "vcs-export": "northwind-demo",
+    "accdb": "northwind-demo",
+    "mdb": "northwind-demo",
+    "xlsm": "invoicegen-demo"
+  },
   "item_ids": {
     "pattern": "^[a-z][a-z0-9_]{1,29}$",
     "reserved": [
@@ -451,6 +459,20 @@
       "check": ". $HOME/.config/modernization/env && B=$HOME/.local/bin && test \"$(command -v mp-data)\" = \"$B/mp-data\" && test \"$(command -v mp-run)\" = \"$B/mp-run\" && test \"$(stat -c '%F %a' \"$B/mp-data\" \"$B/mp-run\" \"$B/mp-bash-hook\")\" = \"$(printf 'regular file 755\\n%.0s' 1 2 3)\" && { jq -e '.bootstrap == true' {{p.records}}/engagement.json >/dev/null || { P=$HOME/.local/share/modernization/toolkit.pin && test -s \"$P\" && R=$HOME/.local/share/modernization/toolkit@$(cat \"$P\") && cmp -s \"$R/scripts/mp-data\" \"$B/mp-data\" && cmp -s \"$R/scripts/mp-run\" \"$B/mp-run\" && cmp -s \"$R/scripts/mp-bash-hook\" \"$B/mp-bash-hook\"; }; }",
       "fix": ". $HOME/.config/modernization/env && P=$HOME/.local/share/modernization/toolkit.pin && if jq -e '.bootstrap == true' {{p.records}}/engagement.json >/dev/null || test ! -s \"$P\"; then {{p.pipeline}}/scripts/install-mp-data.sh; else \"$HOME/.local/share/modernization/toolkit@$(cat \"$P\")/scripts/install-mp-data.sh\"; fi",
       "note": "Applies once S0 has merged (skipped in the first S0 bootstrap, which builds the scripts). scripts/install-mp-data.sh copies scripts/mp-data, scripts/mp-run and scripts/mp-bash-hook from its own checkout into $HOME/.local/bin as mode-755 copies, never symlinks, so agents cannot edit the copies that run: mp-run binds $HOME/.local/bin read-only and client settings deny edits there. The check proves that, after sourcing the env file, the bare words mp-data and mp-run resolve to those copies and that all three are regular files with mode 755. Demos (bootstrap true) install from the pipeline checkout; after a merge that changes one of the three scripts, run the fix again from an up-to-date main checkout. Client engagements (bootstrap false) run a reviewed release: the operator pins it once per host with `mp-data pin <sha>` in a terminal, from a pipeline clone whose origin/main holds that sha; pin checks the release out at $HOME/.local/share/modernization/toolkit@<sha> and installs that release's scripts. For them the check also needs a pin ($HOME/.local/share/modernization/toolkit.pin, which `mp-data pin --status` reports) and installed copies equal to the pinned release's scripts, and the fix reinstalls from the pinned release. Without a pin the fix installs from the pipeline checkout and the check still fails: pin, then check again."
+    },
+    {
+      "id": "demo_gate",
+      "stages": [
+        "S0",
+        "S1",
+        "S2",
+        "S3",
+        "S4",
+        "S5",
+        "S6"
+      ],
+      "check": "jq -e '.bootstrap == true' {{p.records}}/engagement.json >/dev/null || { P=$HOME/.local/share/modernization/toolkit.pin && test -s \"$P\" && R=$HOME/.local/share/modernization/toolkit@$(cat \"$P\") && D=$(jq -r --arg k \"$(jq -r .source.kind {{p.records}}/engagement.json)\" '.kind_demos[$k] // empty' \"$R/pipeline.json\") && test -n \"$D\" && echo \"$D\" && jq -e .S6.approved \"$R/engagements/$D/gates.json\"; }",
+      "note": "Demos (bootstrap true) pass at once; an engagement.json that cannot be read fails. For client engagements the release mp-data runs (named in $HOME/.local/share/modernization/toolkit.pin, which the mp_data item before it checks) must hold the S6 gate of the demo for the engagement's source kind: that release's pipeline.json kind_demos names the demo (northwind-demo for the Access kinds, invoicegen-demo for xlsm), and that release's engagements/<demo>/gates.json has S6.approved. A source kind with no kind_demos entry fails. The check prints the demo id and the approval date. No fix: the pin is per host and serves every client engagement on it, so a pin made for an Access client stops an xlsm client until you pin a release whose main holds the invoicegen-demo S6 gate (docs/runbook.md 1.12), which you do only when no client stage is running on this host."
     },
     {
       "id": "hooks",

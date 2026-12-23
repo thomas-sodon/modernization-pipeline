@@ -27,9 +27,11 @@
 // owns) on sample paths, checks that the unedited _template is refused, runs
 // the failure scenarios (missing acceptance report, empty exit criteria, fix rounds with descendants,
 // reviewer failure, bad fan-out items, prior reuse, rerun, checkpoint, skip_if, lenses_by_kind, offers
-// and gates, target.mode local, database.stage1 at S3, change-order report file), and prints the agent
+// and gates, target.mode local, database.stage1 at S3, change-order report file), checks the kind_demos
+// map and the demo_gate item (the demo a client's source kind needs), and prints the agent
 // estimate table used in proposal §7 and §13.4.
-// When bash and jq are on PATH it also runs the mssql item's `when` against each engagement. The launcher
+// When bash and jq are on PATH it also runs the mssql item's `when` against each engagement and the
+// demo_gate check against fake pinned releases for each source kind. The launcher
 // checks need python3 on PATH; without it they are skipped with a note.
 
 import fs from 'node:fs'
@@ -1072,6 +1074,95 @@ await block('(c) environment list per engagement and stage', async () => {
   check('(c) a stage preflight key is a problem', problemsOf(await runDriver({ ...nw('S4', { dry_run: true }), pipeline: p })).some(x => x === 'S2: remove stage preflight; environment[].stages is the source'))
   const p2 = clone(PIPE); p2.environment.push({ id: 'extra', stages: ['S9'], check: 'true' })
   check('(c) an environment item with an unknown stage is a problem', problemsOf(await runDriver({ ...nw('S2', { dry_run: true }), pipeline: p2 })).some(x => /environment\.extra: unknown stage/.test(x)))
+})
+
+// ---------- client demo gate per source kind (pipeline.json kind_demos, environment item demo_gate) ----------
+// A client engagement may start only when the toolkit release it uses (the pin) holds the S6 gate of the
+// demo for its source kind: northwind-demo for the Access kinds, invoicegen-demo for xlsm (docs/runbook.md 1.12).
+head('Client demo gate per source kind (kind_demos, demo_gate)')
+await block('client demo gate per source kind', async () => {
+  const KD = PIPE.kind_demos || {}
+  const kinds = PIPE.source_kinds || []
+  const ACCESS = ['accdt', 'vcs-export', 'accdb', 'mdb']
+  check('kind_demos names a demo for every source kind, and only for those', kinds.length > 0 && JSON.stringify(Object.keys(KD).sort()) === JSON.stringify([...kinds].sort()), { kind_demos: KD, source_kinds: kinds })
+  check('kind_demos: the Access kinds need northwind-demo, xlsm needs invoicegen-demo', ACCESS.every(k => KD[k] === 'northwind-demo') && KD.xlsm === 'invoicegen-demo', KD)
+  for (const d of [...new Set(Object.values(KD))]) {
+    const e = ENG[d]
+    check(`kind_demos value ${d} is a demo engagement (bootstrap true, tier demo) whose own source kind maps to it`, !!e && e.bootstrap === true && !!e.commercial && e.commercial.tier === 'demo' && KD[e.source.kind] === d, e ? { bootstrap: e.bootstrap, tier: e.commercial && e.commercial.tier, kind: e.source.kind } : `no engagements/${d}/engagement.json`)
+  }
+  const envIds = (PIPE.environment || []).map(x => x.id)
+  const item = (PIPE.environment || []).find(x => x.id === 'demo_gate')
+  check('demo_gate comes right after mp_data, which checks the pin it reads', !!item && envIds.indexOf('demo_gate') === envIds.indexOf('mp_data') + 1, envIds)
+  check('demo_gate applies to every stage and source kind, is required, has no when and no fix', !!item && JSON.stringify(item.stages) === JSON.stringify(STAGES) && !item.kinds && !item.when && !item.optional && !item.fix, item)
+  for (const st of STAGES) {
+    const d = await runDriver(clientArgs(st, { dry_run: true }))
+    if (!d.result || d.result.not_applicable) continue
+    const g = (d.result.environment || []).find(x => x.id === 'demo_gate')
+    check(`client ${st}: demo_gate is in the preflight, its check filled with the client's engagement.json`, !!g && (d.result.preflight || []).includes('demo_gate') && g.check.includes(`${CLIENT_RECORDS}/engagement.json`) && !/\{\{/.test(g.check), g)
+  }
+  // The driver refuses a client whose source kind is not in source_kinds (so not in kind_demos either).
+  const odd = clientArgs('S0', { dry_run: true }); odd.engagement.source.kind = 'xlsb'
+  const oddProblems = problemsOf(await runDriver(odd))
+  check('client with an unknown source kind (xlsb): dry-run problem', oddProblems.some(p => p.startsWith('engagement.source.kind must be one of')), oddProblems)
+  const oddRun = clientArgs('S0'); oddRun.engagement.source.kind = 'xlsb'
+  const thrown = await runDriver(oddRun)
+  check('client with an unknown source kind (xlsb): a real run throws before any agent', !!thrown.error && thrown.calls.length === 0 && /source\.kind must be one of/.test(thrown.error), thrown.error)
+
+  // Run the check itself on a fake host: a pin, its release (pipeline.json and the demos' gates.json at that
+  // commit) and one engagement.json.
+  const hasTool = t => spawnSync('bash', ['-c', `command -v ${t}`], { stdio: 'ignore' }).status === 0
+  if (!item || !hasTool('jq')) { console.log('  note: jq (or bash) not found, so the demo_gate check was not executed'); return }
+  const SHA = '0123456789abcdef0123456789abcdef01234567'
+  const NW_GATES = readJson(path.join(ENG_DIR, 'northwind-demo', 'gates.json'), 'northwind-demo/gates.json')
+  const NW_NO_S6 = Object.fromEntries(Object.entries(NW_GATES).filter(([k]) => k !== 'S6'))
+  const IG_S6 = { S0: { approved: '2027-01-04' }, S5: { approved: '2027-01-12' }, S6: { approved: '2027-01-15' } }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-demo-gate-'))
+  try {
+    const filled = (await runDriver(clientArgs('S0', { dry_run: true }))).result.environment.find(x => x.id === 'demo_gate').check.split(`${CLIENT_RECORDS}/engagement.json`).join(`${tmp}/records/engagement.json`)
+    const run = ({ eng, pin = true, kindDemos = true, gates = { 'northwind-demo': NW_GATES } }) => {
+      for (const d of ['home', 'records']) fs.rmSync(path.join(tmp, d), { recursive: true, force: true })
+      const share = path.join(tmp, 'home/.local/share/modernization')
+      const rel = path.join(share, `toolkit@${SHA}`)
+      fs.mkdirSync(rel, { recursive: true })
+      fs.mkdirSync(path.join(tmp, 'records'))
+      if (pin) fs.writeFileSync(path.join(share, 'toolkit.pin'), `${SHA}\n`)
+      const pj = clone(PIPE)
+      if (!kindDemos) delete pj.kind_demos
+      fs.writeFileSync(path.join(rel, 'pipeline.json'), JSON.stringify(pj))
+      for (const [d, g] of Object.entries(gates)) {
+        fs.mkdirSync(path.join(rel, 'engagements', d), { recursive: true })
+        fs.writeFileSync(path.join(rel, 'engagements', d, 'gates.json'), JSON.stringify(g))
+      }
+      if (eng) fs.writeFileSync(path.join(tmp, 'records/engagement.json'), JSON.stringify(eng))
+      const r = spawnSync('bash', ['-c', filled], { env: { ...process.env, HOME: path.join(tmp, 'home') }, encoding: 'utf8' })
+      return { status: r.status, out: `${r.stdout || ''}${r.stderr || ''}`.trim() }
+    }
+    const client = kind => { const e = clone(CLIENT); e.source.kind = kind; return e }
+    for (const k of ACCESS) {
+      const r = run({ eng: client(k) })
+      check(`demo_gate passes for an Access client (${k}) when the release holds only the northwind-demo S6 gate`, r.status === 0 && r.out.includes('northwind-demo') && r.out.includes(NW_GATES.S6.approved), r)
+    }
+    const x1 = run({ eng: client('xlsm') })
+    check('demo_gate refuses an xlsm client when only northwind-demo passed S6 (no invoicegen-demo gates.json)', x1.status !== 0, x1)
+    const x2 = run({ eng: client('xlsm'), gates: { 'northwind-demo': NW_GATES, 'invoicegen-demo': NW_NO_S6 } })
+    check('demo_gate refuses an xlsm client when invoicegen-demo has gates up to S5 but not S6', x2.status !== 0, x2)
+    const x3 = run({ eng: client('xlsm'), gates: { 'northwind-demo': NW_GATES, 'invoicegen-demo': IG_S6 } })
+    check('demo_gate passes for an xlsm client once the release holds the invoicegen-demo S6 gate', x3.status === 0 && x3.out.includes('invoicegen-demo') && x3.out.includes('2027-01-15'), x3)
+    const u = run({ eng: client('xlsb'), gates: { 'northwind-demo': NW_GATES, 'invoicegen-demo': IG_S6 } })
+    check('demo_gate refuses a source kind that kind_demos does not name (xlsb), even with both demos through S6', u.status !== 0, u)
+    const a1 = run({ eng: client('accdt'), gates: { 'northwind-demo': NW_NO_S6 } })
+    check('demo_gate refuses an Access client when the release has no northwind-demo S6 gate', a1.status !== 0, a1)
+    const a2 = run({ eng: client('accdt'), kindDemos: false })
+    check('demo_gate refuses a client when the pinned release has no kind_demos (pinned before this rule)', a2.status !== 0, a2)
+    const a3 = run({ eng: client('accdt'), pin: false })
+    check('demo_gate refuses a client when nothing is pinned', a3.status !== 0, a3)
+    const a4 = run({ eng: null })
+    check('demo_gate fails when engagement.json cannot be read', a4.status !== 0, a4)
+    for (const d of ['northwind-demo', 'invoicegen-demo']) {
+      const r = run({ eng: ENG[d], pin: false, gates: {} })
+      check(`demo_gate passes at once for ${d} (bootstrap true), with no pin and no gates`, r.status === 0, r)
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
 })
 
 // ---------- stage offers (decision L6) ----------

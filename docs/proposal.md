@@ -18,7 +18,7 @@
 Where this proposal and `pipeline.json`, `contracts.md` or `runbook.md` disagree, those files win.
 
 **What changed in v2**
-- **Environment list and preflight.** One `environment` list in `pipeline.json` (16 items; every fix works in user space without sudo; `docker`, `gh`, `bwrap` and `workflow_size` only check and stop, and the optional `libreoffice` only checks) replaces per-stage preflight lists and the old §10.3 assumptions. The orchestrator runs it before every stage.
+- **Environment list and preflight.** One `environment` list in `pipeline.json` (17 items; every fix works in user space without sudo; `docker`, `gh`, `bwrap`, `demo_gate` and `workflow_size` only check and stop, and the optional `libreoffice` only checks) replaces per-stage preflight lists and the old §10.3 assumptions. The orchestrator runs it before every stage.
 - **contracts.md and runbook.md.** Formats, CLIs and command forms moved to `contracts.md`; the orchestrator's step-by-step procedure moved to `runbook.md`.
 - **Per-command acceptance proof.** The driver turns every command into an exact string for one agent slot. An agent must report each one verbatim with its exit code; a missing, reworded or failed command makes the task blocked.
 - **Transitive reviews and ordered fix rounds.** Each reviewer sees every task upstream of it. A fix round redoes the tasks with findings plus everything downstream of them, in dependency order.
@@ -471,12 +471,13 @@ host all all ::1/128 scram-sha-256
 | `repos` | pipeline, demo, client and records repos with owner and visibility |
 | `branches` | `eng/{{e.id}}/{{s.id}}-{{s.slug}}` (pipeline repo) and `{{e.id}}/{{s.id}}-{{s.slug}}` (target repo) |
 | `source_kinds` | `accdt`, `vcs-export`, `accdb`, `mdb`, `xlsm` |
+| `kind_demos` | the demo each source kind needs through S6 before a client of that kind starts: `northwind-demo` for the Access kinds, `invoicegen-demo` for `xlsm` (runbook 1.12, item `demo_gate`) |
 | `item_ids`, `slug_reserved` | the pattern and reserved words for fan-out item ids, and reserved app slugs |
 | `offers` | `health-check`, `assessment`, `stage1`, `stage2-small`, `stage2-standard`, `care-plan`: stages, kinds, whether data is needed, target mode, limits |
 | `stage_prerequisites` | the gates each stage needs (S4 needs S2; S3 needs S0) |
 | `pricing_tiers` | business plan §7 prices and hours per tier |
 | `pricing` | the hourly rate (130 USD unless engagement `commercial.rate_usd_per_hour` sets it), rounding to 100 USD and the price rule that `toolkit estimate` applies (point clamped to the tier's range) |
-| `environment`, `_environment` | the 16 preflight items, in run order (§10.3) |
+| `environment`, `_environment` | the 17 preflight items, in run order (§10.3) |
 | `data_plane` | wrapper `mp-data`, runner `mp-run`, the allowed commands and the two zones |
 | `stack` | pins: Python, uv, jq, Django, databases and URLs, Docker images, system packages, app template, app and toolkit packages, app assets, reference engine jars, JDK, e2e, guard parameters |
 | `constraints` | the agent rules (§8) |
@@ -554,7 +555,7 @@ The `environment` list in `pipeline.json` is the source of truth; this table is 
 | Maven Central | `repo1.maven.org` returned 404/429 early in the day and 200 later; the Google mirror served all three pinned jars | `toolkit fetch --jars` (mirror first, SHA-256 checked) |
 | cookiecutter-django tag | `git ls-remote` works (tag object `b8b45a6e…`, commit `47fa6ff7…`); the codeload tarball returned 403 | S4.template clones with git and checks the commit |
 
-The items run in this order: `env_file` (also creates data.env), `uv`, `jq`, `python313`, `docker`, `gh`, `bwrap`, `jdk`, `syslibs`, `postgres`, `mssql`, `mp_data`, `hooks`, `chromium`, `libreoffice`, `workflow_size`. `jq`, `jdk` and `bwrap` apply to every stage and engagement; `mp_data` and `hooks` start once S0 has merged; `workflow_size` is a manual setting checked by a marker file.
+The items run in this order: `env_file` (also creates data.env), `uv`, `jq`, `python313`, `docker`, `gh`, `bwrap`, `jdk`, `syslibs`, `postgres`, `mssql`, `mp_data`, `demo_gate`, `hooks`, `chromium`, `libreoffice`, `workflow_size`. `jq`, `jdk` and `bwrap` apply to every stage and engagement; `mp_data` and `hooks` start once S0 has merged; `demo_gate` checks only clients (the pinned release holds the S6 gate of the demo for the source kind); `workflow_size` is a manual setting checked by a marker file.
 
 ### 10.4 Orchestrator runbook
 [`runbook.md`](runbook.md) is the procedure; in short:
@@ -728,6 +729,7 @@ All numbers are estimates. `log.md` records the real ones (agents, tokens, cost 
 - Gate minutes come from `gate.est_minutes`: S0 25, S1 90, S2 40, S3 30, S4 40, S5 60, S6 105.
 - The full engagement matrix (4 datasets × 2 databases for the demos) is the slowest command. S5 runs it once in its exit criteria. S6 runs it up to 4 times: S6.report's acceptance, the verify of each of the 2 S6.audit reviewers, and the exit criteria.
 - Run northwind-demo through its S6 gate before invoicegen-demo starts: that gate makes the demo repo public, and invoicegen-demo then works in public.
+- A client's work waits only for the demo of its source kind (`kind_demos`, runbook 1.12): an Access client can start after order 7, while invoicegen-demo is still to run; an Excel client waits for order 13.
 
 ### 13.5 Starting it: sample prompts
 Every prompt that runs a workflow names it explicitly (the run-stage workflow, called through its per-stage launcher, or the probe's one-agent workflow in C2), which is the opt-in the Workflow tool requires. A1 and C1 run no workflow. Each is a block you can paste.
@@ -780,7 +782,7 @@ The S0 gate for northwind-demo is approved: gate 25 min, PR review 20 min, other
 Then run S1 for northwind-demo with the run-stage workflow in this session: 2(a) with S=S1 and P=S0, 2(b), 2(c) environment, 2(d), 2(e) (the first S1 has no rules.json yet, so pass no items and let the scout pick the areas), 2(f) launcher and dry run, 2(g) the prepare list exactly as returned, 2(h) real run through a regenerated launcher, section 3 logging. Stop at the S1 gate and give me analysis/rules.md, analysis/keep-drop.md and the simulated quote to review.
 ```
 
-**C. A new client (delivery mode).** Only on your own approved machine, never in a cloud session, and only once main holds the S6 gate of both demos. C1 runs in an ordinary Claude Code session in the pipeline clone; you run every block it gives you in a plain terminal.
+**C. A new client (delivery mode).** Only on your own approved machine, never in a cloud session, and only once main holds the S6 gate of the demo for the client's source kind (`kind_demos`: northwind-demo for an Access app, invoicegen-demo for an Excel workbook; runbook 1.12). C1 runs in an ordinary Claude Code session in the pipeline clone; you run every block it gives you in a plain terminal.
 ```
 Prepare a new client engagement in delivery mode with docs/runbook.md section 1. Sections 1.2 to 1.12 belong in a plain terminal outside Claude: don't run them yourself. Give me each block filled in, one at a time, and wait for my output. Every git command in those blocks runs as rgit (repo hooks and fsmonitor off). Ask me before every GitHub action.
 
