@@ -1,6 +1,6 @@
 # Orchestrator runbook
 
-**Status:** v2, reviewed 2026-10-16. Nothing here has been run yet.
+**Status:** v2, reviewed 2026-10-16. The Northwind Access demo (`northwind-demo`) has run S0 to S6 in bootstrap (demo) mode, every gate approved by 2026-10-17; the Excel VBA demo (`invoicegen-demo`) and the client path (delivery mode) have not run yet.
 **Who follows it:** the orchestrating session, a Claude Code session that works with the user. It runs one stage for one engagement at a time by calling `.claude/workflows/run-stage.js` with the Workflow tool, through a per-stage launcher that `.claude/workflows/make-launcher.py` writes (section 2(f)).
 **Related files (in the pipeline repo):** `docs/proposal.md` (why), `docs/contracts.md` (formats, CLI contracts, placeholders, command forms), `pipeline.json` (stages, tasks, environment list), `engagements/<id>/engagement.json`.
 
@@ -33,9 +33,10 @@ cd $HOME/sourcecode && gh repo create thomas-sodon/access-excel-to-django --priv
 `--add-readme` gives both repos a `main` branch, which every stage branch starts from.
 
 ### 0.2 Copy the plan into the pipeline repo
+`<plan>` is the checkout of the planning notes (not public) that held the first version of these files. Without them, skip to 0.9 and clone this repo instead.
 ```
-PF=/home/cloudcli/sourcecode/scratch-pad/docs/modernization-pipeline
-BP=/home/cloudcli/sourcecode/scratch-pad/docs/software-modernization-viability.md
+PF=<plan>/docs/modernization-pipeline
+BP=<plan>/docs/software-modernization-viability.md
 PIPE=$HOME/sourcecode/modernization-pipeline
 mkdir -p "$PIPE/docs" "$PIPE/.claude/workflows" "$PIPE/tests/driver"
 cp "$PF/proposal.md" "$PF/contracts.md" "$PF/runbook.md" "$PIPE/docs/"
@@ -638,7 +639,7 @@ The directory is named exactly like the runId. The file count is a cross-check o
 | claude-opus-5-5 | 4.00 | 5.00 | 8.00 | 0.20 | 20.00 |
 | claude-sonnet-5-5 | 2.00 | 2.50 | 4.00 | 0.20 | 10.00 |
 
-If `unpriced` is not empty, add that model's prices and run it again. On a subscription the dollar figure is a notional API equivalent; it still feeds the business plan's AI-cost line (100 to 400 USD per project).
+If `unpriced` is not empty, add that model's prices and run it again. On a subscription the dollar figure is a notional API equivalent; it is still recorded as the engagement's AI cost.
 
 **Budget.** After every gate, sum the human minutes and compare with `commercial.budget_hours` (40 for northwind-demo, 20 for invoicegen-demo; clients: set at the S1 gate):
 ```

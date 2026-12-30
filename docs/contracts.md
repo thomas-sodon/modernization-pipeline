@@ -1,6 +1,6 @@
 # Contracts: formats, CLIs, placeholders and paths
 
-**Status:** v2, 2026-10-16, after the integration round. Nothing here has been built yet.
+**Status:** v2, 2026-10-16, after the integration round. The Northwind Access demo (`northwind-demo`) has run S0 to S6 in bootstrap (demo) mode, every gate approved by 2026-10-17; the Excel VBA demo (`invoicegen-demo`) and the client path (delivery mode) have not run yet.
 **What this is:** every artifact format, CLI contract, placeholder and path rule that tasks in different stages and sessions must agree on. When a task's text in `pipeline.json` and this file disagree, this file wins; fix the task. `pipeline.json` `inputs` cite sections as `docs/contracts.md#<anchor>` (for example `docs/contracts.md#rules-json`). The plan is docs/proposal.md; the orchestrator's procedure is docs/runbook.md.
 
 `<eng>` below always means `{{p.records}}/engagement.json`.

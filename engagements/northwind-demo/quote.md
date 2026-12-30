@@ -2,7 +2,7 @@
 
 Fixed price for rebuilding the Northwind Access application (Public demo: Microsoft Northwind 2.0 Developer Edition (Access)) as a web application (Stage 2), based on spec version 1.0 of `analysis/rules.json` (sha256 `5fa8ea6f512ce9535dd39b790488b0614bfec02f37fcd1dcccaad48488efbe7f`). Quote date: 2026-10-16.
 
-**Simulated quote.** This is a public demo engagement: nothing is sold or invoiced, and the figures show how a client quote is built from the signed spec.
+**Simulated quote.** This is a public demo engagement: nothing is sold or invoiced, and the figures show how a client quote is built from the signed spec. (Note added 2026-12-23: the rate of 130 USD per hour and the tier prices are the pipeline's example defaults in `pipeline.json` `pricing` and `pricing_tiers`; the operator sets the real rate for each engagement in `commercial.rate_usd_per_hour`.)
 
 ## Scope summary
 

@@ -148,7 +148,7 @@
     ],
     "_milestones": "Payment points per offer (keys of pipeline.json offers; stage2-* stands for stage2-small and stage2-standard). The S1 quote copies them, and the S1, S3, S5 and S6 client gates invoice from them. The 30% at the S1 gate is the deposit: gates.json S1.deposit_received is set true only once it is paid, and the driver refuses S2 before that. health-check is free and has no milestone.",
     "rate_usd_per_hour": null,
-    "_rate_usd_per_hour": "null means pipeline.json pricing.rate_usd_per_hour; first projects may set 60 to 90",
+    "_rate_usd_per_hour": "null means pipeline.json pricing.rate_usd_per_hour (an example default); set the engagement's real rate here",
     "budget_hours": null,
     "_budget_hours": "Your hours: hours.point in {{p.records}}/estimate.json (hours are {low, point, high}), set when the quote is signed at the S1 gate (Stage 1 sold alone: stage1.hours.point, set at the S0 gate). Each approved change order adds its hours.",
     "quote": null,
